@@ -28,17 +28,16 @@ const supabase =
 
 const logger = pino({ level: "silent" });
 
-// Optional phone number for pairing code (without +), e.g. 94760032632
 let PAIR_PHONE = (process.env.PAIR_PHONE || "").replace(/\D/g, "");
 
 const POS_CATALOG = `
 POS Software & Hardware Pricing (Sri Lanka):
-1. Lifetime POS (Local storage, no database): Rs. 15,000
-2. POS with Database: Rs. 30,000
-3. Full Hardware Set: Rs. 70,000
-4. Used USB Barcode Scanner: Rs. 9,000
-5. 80mm POS Printer: Rs. 15,000
-Support / Representative Contact: 0760032632 (iadcomputee eheliyagoda)
+- Lifetime POS (Local storage, no database): Rs. 15,000
+- POS with Database: Rs. 30,000
+- Full Hardware Set: Rs. 70,000
+- Used USB Barcode Scanner: Rs. 9,000
+- 80mm POS Printer: Rs. 15,000
+Business & Representative Contact: 0760032632 (iadcomputee eheliyagoda)
 `;
 
 const LANGUAGE_PROMPT = `
@@ -49,23 +48,97 @@ Please select your preferred language / භාෂාව තෝරන්න / ம
 `;
 
 const MENUS = {
-  si: `සිංහල තෝරා ගැනීම සාර්ථකයි! කරුණාකර අංකයක් තෝරන්න:
-1. POS Packages & Prices (Rs. 15,000 - Rs. 70,000)
+  si: `සිංහල තෝරා ගැනීම සාර්ථකයි! කරුණාකර අංකයක් තෝරන්න (නැතහොත් ඔබගේ POS අවශ්‍යතාව ලියන්න):
+1. POS Packages & Prices (Rs. 15,000 – Rs. 70,000)
 2. POS Hardware (Scanner Rs. 9,000 / 80mm Printer Rs. 15,000)
 3. Combo / Custom Price Calculation
-4. Talk to Representative / Call (0760032632)`,
+4. Talk to Representative / Call (0760032632)
+0. Change Language / භාෂාව වෙනස් කරන්න`,
 
-  en: `English selected! Please choose an option (1-4):
-1. POS Packages & Prices (Rs. 15,000 - Rs. 70,000)
+  en: `English selected! Please choose an option (1-4) or type your POS inquiry:
+1. POS Packages & Prices (Rs. 15,000 – Rs. 70,000)
 2. POS Hardware (Scanner Rs. 9,000 / 80mm Printer Rs. 15,000)
 3. Combo / Custom Price Calculation
-4. Talk to Representative / Call (0760032632)`,
+4. Talk to Representative / Call (0760032632)
+0. Change Language`,
 
-  ta: `தமிழ் தேர்ந்தெடுக்கப்பட்டது! தயவுசெய்து ஒரு எண்ணைத் தேர்ந்தெடுக்கவும் (1-4):
-1. POS Packages & Prices (Rs. 15,000 - Rs. 70,000)
+  ta: `தமிழ் தேர்ந்தெடுக்கப்பட்டது! ஒரு எண்ணைத் தேர்ந்தெடுக்கவும் (1-4) அல்லது உங்கள் POS கேள்வியை எழுதவும்:
+1. POS Packages & Prices (Rs. 15,000 – Rs. 70,000)
 2. POS Hardware (Scanner Rs. 9,000 / 80mm Printer Rs. 15,000)
 3. Combo / Custom Price Calculation
-4. Talk to Representative / Call (0760032632)`
+4. Talk to Representative / Call (0760032632)
+0. Change Language`
+};
+
+const PACKAGE_REPLIES = {
+  si: `POS Software & Packages (Sri Lanka):
+• Lifetime POS (Local storage, no database): Rs. 15,000
+• POS with Database: Rs. 30,000
+• Full Hardware Set: Rs. 70,000
+
+Combo එකක් හෝ වෙනත් විස්තරයක් අවශ්‍ය නම් '3' එවන්න හෝ කෙලින්ම type කරන්න. (Menu සඳහා 'menu')`,
+
+  en: `POS Software & Packages (Sri Lanka):
+• Lifetime POS (Local storage, no database): Rs. 15,000
+• POS with Database: Rs. 30,000
+• Full Hardware Set: Rs. 70,000
+
+Send '3' or type your items for a combo/custom price total. (Type 'menu' to return)`,
+
+  ta: `POS Software & Packages (Sri Lanka):
+• Lifetime POS (Local storage, no database): Rs. 15,000
+• POS with Database: Rs. 30,000
+• Full Hardware Set: Rs. 70,000
+
+Combo அல்லது மொத்த விலைக்கு '3' அனுப்பவும் அல்லது items எழுதவும். (Menu-க்கு 'menu')`
+};
+
+const HARDWARE_REPLIES = {
+  si: `POS Hardware Prices (Sri Lanka):
+• Used USB Barcode Scanner: Rs. 9,000
+• 80mm POS Printer: Rs. 15,000
+• Full Hardware Set: Rs. 70,000
+
+Combo එකක් හදන්න අවශ්‍ය නම් '3' එවන්න. (Menu සඳහා 'menu')`,
+
+  en: `POS Hardware Prices (Sri Lanka):
+• Used USB Barcode Scanner: Rs. 9,000
+• 80mm POS Printer: Rs. 15,000
+• Full Hardware Set: Rs. 70,000
+
+Send '3' to calculate a combo total. (Type 'menu' to return)`,
+
+  ta: `POS Hardware Prices (Sri Lanka):
+• Used USB Barcode Scanner: Rs. 9,000
+• 80mm POS Printer: Rs. 15,000
+• Full Hardware Set: Rs. 70,000
+
+Combo மொத்தத் தொகைக்கு '3' அனுப்பவும். (Menu-க்கு 'menu')`
+};
+
+const COMBO_PROMPTS = {
+  si: `Combo / Custom Price Calculation:
+ඔබට අවශ්‍ය items සඳහන් කරන්න (උදා: "POS with Database + 80mm POS Printer + Used USB Barcode Scanner" හෝ "Lifetime POS + Scanner"). මම නිවැරදි මුළු මිල ගණනය කර දෙන්නම්.`,
+
+  en: `Combo / Custom Price Calculation:
+Please list the items you want (e.g., "POS with Database + 80mm POS Printer + Used USB Barcode Scanner" or "Lifetime POS + Scanner") and I will calculate the exact total in Rs.`,
+
+  ta: `Combo / Custom Price Calculation:
+உங்களுக்கு தேவையான items குறிப்பிடவும் (எ.கா: "POS with Database + 80mm POS Printer + Used USB Barcode Scanner"). மொத்த தொகையை Rs. இல் கணக்கிட்டு தருகிறேன்.`
+};
+
+const HANDOFF_REPLIES = {
+  si: `නියෝජිතයෙකු සමඟ සම්බන්ධ වීමට:
+📞 Call / WhatsApp: 0760032632 (iadcomputee eheliyagoda)
+ඔබගේ නම, ව්‍යාපාරයේ නම සහ අවශ්‍ය POS/Hardware විස්තර මෙහි එවන්න; අපි ඉක්මනින් සම්බන්ධ වෙන්නම්.`,
+
+  en: `To speak with a representative or call:
+📞 Call / WhatsApp: 0760032632 (iadcomputee eheliyagoda)
+You can also send your name, shop/business name, and POS/hardware requirement right here.`,
+
+  ta: `பிரதிநிதியைத் தொடர்பு கொள்ள அல்லது அழைக்க:
+📞 Call / WhatsApp: 0760032632 (iadcomputee eheliyagoda)
+உங்கள் பெயர், கடை/நிறுவனப் பெயர் மற்றும் POS/Hardware தேவையை இங்கே அனுப்பலாம்.`
 };
 
 const userSessions = new Map();
@@ -96,13 +169,46 @@ function askTerminal(question) {
 function isPosRelated(text) {
   const q = text.toLowerCase();
   const keywords = [
-    "pos", "bill", "billing", "price", "prices", "cost", "rs", "lkr",
-    "scanner", "barcode", "printer", "80mm", "hardware", "database",
-    "lifetime", "combo", "package", "demo", "support", "call", "agent",
-    "representative", "1", "2", "3", "4", "si", "en", "ta",
-    "සිංහල", "தமிழ்", "පොස්", "බිල්", "මිල", "ස්කෑනර්", "ප්‍රින්ටර්"
+    "pos", "bill", "billing", "price", "prices", "cost", "rs", "lkr", "total",
+    "scanner", "barcode", "printer", "80mm", "hardware", "database", "db",
+    "lifetime", "local", "combo", "package", "packages", "demo", "support",
+    "call", "agent", "representative", "contact", "number", "menu", "lang",
+    "1", "2", "3", "4", "0", "plus", "+", "with", "and",
+    "සිංහල", "தமிழ்", "පොස්", "බිල්", "මිල", "ස්කෑනර්", "ප්‍රින්ටර්", "කීයද", "ගාණ"
   ];
   return keywords.some((k) => q.includes(k));
+}
+
+function calculateDeterministicTotal(text) {
+  const q = text.toLowerCase();
+  let total = 0;
+  const matched = [];
+
+  if (q.includes("full hardware")) {
+    total += 70000;
+    matched.push("Full Hardware Set (Rs. 70,000)");
+  } else {
+    if (q.includes("lifetime")) {
+      total += 15000;
+      matched.push("Lifetime POS (Rs. 15,000)");
+    } else if (q.includes("database") || q.includes("db")) {
+      total += 30000;
+      matched.push("POS with Database (Rs. 30,000)");
+    } else if (q.includes("pos") && !q.includes("printer")) {
+      // Only add standalone POS if no specific package named
+    }
+
+    if (q.includes("scanner") || q.includes("barcode")) {
+      total += 9000;
+      matched.push("Used USB Barcode Scanner (Rs. 9,000)");
+    }
+    if (q.includes("printer") || q.includes("80mm")) {
+      total += 15000;
+      matched.push("80mm POS Printer (Rs. 15,000)");
+    }
+  }
+
+  return total > 0 ? { total, matched } : null;
 }
 
 async function logInquiryToSupabase(jid, messageText, replyText, lang) {
@@ -117,31 +223,51 @@ async function logInquiryToSupabase(jid, messageText, replyText, lang) {
       }
     ]);
   } catch {
-    // Ignore table/network logging errors so bot replies are never blocked
+    // Ignore logging errors so bot flow never stops
   }
 }
 
 async function generatePosReply(lang, userText) {
+  const calc = calculateDeterministicTotal(userText);
+  const calcHint = calc
+    ? `\nCalculated item breakdown: ${calc.matched.join(", ")} = Total Rs. ${calc.total.toLocaleString("en-US")}`
+    : "";
+
   const langLabel =
     lang === "si" ? "Sinhala script" : lang === "ta" ? "Tamil script" : "English";
 
   const prompt = `
-You are the sales and support assistant for POS software and hardware in Sri Lanka.
-Reply strictly in ${langLabel}. Keep replies clear, helpful, and concise for WhatsApp.
-Only answer POS software, POS hardware, pricing, or representative handoff questions using the exact prices below. Never invent prices.
-If the user asks for multiple items or combos, calculate the exact total accurately in Rs.
-
+You are the WhatsApp sales and support assistant for POS software and hardware in Sri Lanka.
+Reply strictly in ${langLabel}. Be clear, concise, and helpful.
+Use ONLY these exact prices and details:
 ${POS_CATALOG}
+${calcHint}
+
+Rules:
+- If items/combos are requested, state each item's price and the exact total in Rs.
+- Never invent prices or discounts.
+- End briefly with how to order or call 0760032632, or type 'menu'.
 
 Customer message: ${userText}
 `;
 
-  const response = await ai.models.generateContent({
-    model: "gemini-2.5-flash",
-    contents: prompt
-  });
+  try {
+    const response = await ai.models.generateContent({
+      model: "gemini-2.5-flash",
+      contents: prompt
+    });
+    if (response?.text?.trim()) {
+      return response.text.trim();
+    }
+  } catch (err) {
+    console.error("Gemini error:", err?.message || err);
+  }
 
-  return response.text || MENUS[lang];
+  // Fallback if Gemini API fails: still give a real answer instead of repeating the menu
+  if (calc) {
+    return `${calc.matched.join("\n• ")}\n\nTotal: Rs. ${calc.total.toLocaleString("en-US")}\nContact: 0760032632`;
+  }
+  return `${PACKAGE_REPLIES[lang]}\n\n${HARDWARE_REPLIES[lang]}`;
 }
 
 async function startBot() {
@@ -231,14 +357,13 @@ async function startBot() {
         if (!text) continue;
 
         let session = userSessions.get(jid);
+
+        // New user: only start POS flow on POS-related or greeting messages
         if (!session) {
-          if (
-            !isPosRelated(text) &&
-            !["hi", "hello", "hey", "menu"].includes(text.toLowerCase())
-          ) {
+          if (!isPosRelated(text) && !["hi", "hello", "hey"].includes(text.toLowerCase())) {
             continue;
           }
-          session = { lang: null };
+          session = { lang: null, step: "choose_lang" };
           userSessions.set(jid, session);
           const promptText = LANGUAGE_PROMPT.trim();
           await sock.sendMessage(jid, { text: promptText });
@@ -246,55 +371,95 @@ async function startBot() {
           continue;
         }
 
+        // Step 1: Select language
         if (!session.lang) {
-          if (
-            text === "1" ||
-            text.toLowerCase().includes("sinhala") ||
-            text.includes("සිංහල")
-          ) {
+          if (text === "1" || text.toLowerCase().includes("sinhala") || text.includes("සිංහල")) {
             session.lang = "si";
           } else if (text === "2" || text.toLowerCase().includes("english")) {
             session.lang = "en";
-          } else if (
-            text === "3" ||
-            text.toLowerCase().includes("tamil") ||
-            text.includes("தமிழ்")
-          ) {
+          } else if (text === "3" || text.toLowerCase().includes("tamil") || text.includes("தமிழ்")) {
             session.lang = "ta";
           } else {
             await sock.sendMessage(jid, { text: LANGUAGE_PROMPT.trim() });
             continue;
           }
+          session.step = "main_menu";
           const menuText = MENUS[session.lang];
           await sock.sendMessage(jid, { text: menuText });
           await logInquiryToSupabase(jid, text, menuText, session.lang);
           continue;
         }
 
-        if (text === "4") {
-          const handoffMsg =
-            session.lang === "si"
-              ? "අපගේ නියෝජිතයෙකු සමඟ සම්බන්ධ වීමට කරුණාකර 0760032632 අමතන්න හෝ ඔබගේ POS අවශ්‍යතාව මෙහි එවන්න."
-              : session.lang === "ta"
-              ? "எங்கள் பிரதிநிதியைத் தொடர்பு கொள்ள 0760032632 எண்ணை அழைக்கவும் அல்லது உங்கள் POS தேவையை இங்கே அனுப்பவும்."
-              : "To speak with a representative or call, please call 0760032632 or leave your POS requirement here.";
-          await sock.sendMessage(jid, { text: handoffMsg });
-          await logInquiryToSupabase(jid, text, handoffMsg, session.lang);
+        const lower = text.toLowerCase();
+
+        // Reset language or show menu
+        if (text === "0" || lower === "lang" || lower === "language") {
+          session.lang = null;
+          session.step = "choose_lang";
+          await sock.sendMessage(jid, { text: LANGUAGE_PROMPT.trim() });
           continue;
         }
 
+        if (lower === "menu") {
+          session.step = "main_menu";
+          await sock.sendMessage(jid, { text: MENUS[session.lang] });
+          continue;
+        }
+
+        // Option 1: Packages
+        if (text === "1") {
+          session.step = "packages";
+          const reply = PACKAGE_REPLIES[session.lang];
+          await sock.sendMessage(jid, { text: reply });
+          await logInquiryToSupabase(jid, text, reply, session.lang);
+          continue;
+        }
+
+        // Option 2: Hardware
+        if (text === "2") {
+          session.step = "hardware";
+          const reply = HARDWARE_REPLIES[session.lang];
+          await sock.sendMessage(jid, { text: reply });
+          await logInquiryToSupabase(jid, text, reply, session.lang);
+          continue;
+        }
+
+        // Option 3: Combo / Custom Price Calculation
+        if (text === "3") {
+          session.step = "awaiting_combo";
+          const reply = COMBO_PROMPTS[session.lang];
+          await sock.sendMessage(jid, { text: reply });
+          await logInquiryToSupabase(jid, text, reply, session.lang);
+          continue;
+        }
+
+        // Option 4: Representative / Call
+        if (text === "4") {
+          session.step = "handoff";
+          const reply = HANDOFF_REPLIES[session.lang];
+          await sock.sendMessage(jid, { text: reply });
+          await logInquiryToSupabase(jid, text, reply, session.lang);
+          continue;
+        }
+
+        // If user was asked for combo items (step === "awaiting_combo"), calculate/answer directly
+        if (session.step === "awaiting_combo") {
+          session.step = "main_menu";
+          const reply = await generatePosReply(session.lang, text);
+          await sock.sendMessage(jid, { text: reply });
+          await logInquiryToSupabase(jid, text, reply, session.lang);
+          continue;
+        }
+
+        // Ignore unrelated personal/family chats
         if (!isPosRelated(text)) {
           continue;
         }
 
-        try {
-          const reply = await generatePosReply(session.lang, text);
-          await sock.sendMessage(jid, { text: reply });
-          await logInquiryToSupabase(jid, text, reply, session.lang);
-        } catch (err) {
-          console.error("Gemini error:", err?.message || err);
-          await sock.sendMessage(jid, { text: MENUS[session.lang] });
-        }
+        // AI + exact pricing calculation for any other POS question
+        const reply = await generatePosReply(session.lang, text);
+        await sock.sendMessage(jid, { text: reply });
+        await logInquiryToSupabase(jid, text, reply, session.lang);
       }
     });
   } catch (err) {
