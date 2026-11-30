@@ -10,13 +10,37 @@ import pino from "pino";
 import http from "http";
 import readline from "node:readline";
 
+// Filter noisy libsignal session logs while keeping real errors visible
+const origConsoleError = console.error;
+const origConsoleWarn = console.warn;
+
+function shouldSuppressSignalNoise(args) {
+  const joined = args
+    .map((a) => (typeof a === "string" ? a : a?.message || ""))
+    .join(" ");
+  return (
+    joined.includes("Bad MAC") ||
+    joined.includes("closed session") ||
+    joined.includes("MessageCounterError") ||
+    joined.includes("Failed to decrypt message with any known session")
+  );
+}
+
+console.error = (...args) => {
+  if (!shouldSuppressSignalNoise(args)) origConsoleError(...args);
+};
+
+console.warn = (...args) => {
+  if (!shouldSuppressSignalNoise(args)) origConsoleWarn(...args);
+};
+
 const GEMINI_API_KEY = process.env.GEMINI_API_KEY;
 const SUPABASE_URL = process.env.SUPABASE_URL || "";
 const SUPABASE_ANON_KEY = process.env.SUPABASE_ANON_KEY || "";
 const PORT = Number(process.env.PORT || 3000);
 
 if (!GEMINI_API_KEY) {
-  console.error("Missing GEMINI_API_KEY environment variable");
+  origConsoleError("Missing GEMINI_API_KEY environment variable");
   process.exit(1);
 }
 
@@ -194,8 +218,6 @@ function calculateDeterministicTotal(text) {
     } else if (q.includes("database") || q.includes("db")) {
       total += 30000;
       matched.push("POS with Database (Rs. 30,000)");
-    } else if (q.includes("pos") && !q.includes("printer")) {
-      // Only add standalone POS if no specific package named
     }
 
     if (q.includes("scanner") || q.includes("barcode")) {
@@ -263,7 +285,6 @@ Customer message: ${userText}
     console.error("Gemini error:", err?.message || err);
   }
 
-  // Fallback if Gemini API fails: still give a real answer instead of repeating the menu
   if (calc) {
     return `${calc.matched.join("\n• ")}\n\nTotal: Rs. ${calc.total.toLocaleString("en-US")}\nContact: 0760032632`;
   }
@@ -358,7 +379,6 @@ async function startBot() {
 
         let session = userSessions.get(jid);
 
-        // New user: only start POS flow on POS-related or greeting messages
         if (!session) {
           if (!isPosRelated(text) && !["hi", "hello", "hey"].includes(text.toLowerCase())) {
             continue;
@@ -371,7 +391,6 @@ async function startBot() {
           continue;
         }
 
-        // Step 1: Select language
         if (!session.lang) {
           if (text === "1" || text.toLowerCase().includes("sinhala") || text.includes("සිංහල")) {
             session.lang = "si";
@@ -392,7 +411,6 @@ async function startBot() {
 
         const lower = text.toLowerCase();
 
-        // Reset language or show menu
         if (text === "0" || lower === "lang" || lower === "language") {
           session.lang = null;
           session.step = "choose_lang";
@@ -406,7 +424,6 @@ async function startBot() {
           continue;
         }
 
-        // Option 1: Packages
         if (text === "1") {
           session.step = "packages";
           const reply = PACKAGE_REPLIES[session.lang];
@@ -415,7 +432,6 @@ async function startBot() {
           continue;
         }
 
-        // Option 2: Hardware
         if (text === "2") {
           session.step = "hardware";
           const reply = HARDWARE_REPLIES[session.lang];
@@ -424,7 +440,6 @@ async function startBot() {
           continue;
         }
 
-        // Option 3: Combo / Custom Price Calculation
         if (text === "3") {
           session.step = "awaiting_combo";
           const reply = COMBO_PROMPTS[session.lang];
@@ -433,7 +448,6 @@ async function startBot() {
           continue;
         }
 
-        // Option 4: Representative / Call
         if (text === "4") {
           session.step = "handoff";
           const reply = HANDOFF_REPLIES[session.lang];
@@ -442,7 +456,6 @@ async function startBot() {
           continue;
         }
 
-        // If user was asked for combo items (step === "awaiting_combo"), calculate/answer directly
         if (session.step === "awaiting_combo") {
           session.step = "main_menu";
           const reply = await generatePosReply(session.lang, text);
@@ -451,12 +464,10 @@ async function startBot() {
           continue;
         }
 
-        // Ignore unrelated personal/family chats
         if (!isPosRelated(text)) {
           continue;
         }
 
-        // AI + exact pricing calculation for any other POS question
         const reply = await generatePosReply(session.lang, text);
         await sock.sendMessage(jid, { text: reply });
         await logInquiryToSupabase(jid, text, reply, session.lang);
